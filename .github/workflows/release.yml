@@ -1,0 +1,117 @@
+name: Release
+
+# v1.2.3 のようなタグを push したときだけ動く。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "リリースするタグ名 (例: v0.2.0)"
+        required: true
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  binaries:
+    name: バイナリ (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,  target: linux-x86_64 }
+          - { os: macos-latest,   target: macos-arm64 }
+          - { os: windows-latest, target: windows-x86_64 }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: haskell-actions/setup@v2
+        id: setup
+        with:
+          ghc-version: "9.6.6"
+          cabal-version: "3.10.3.0"
+          cabal-update: true
+
+      - name: Build (release)
+        shell: bash
+        run: |
+          cabal configure --disable-tests --disable-documentation -O2
+          cabal build all
+
+      - name: Package
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p out/prime-factorization
+          cp "$(cabal list-bin pf)" out/prime-factorization/
+          cp "$(cabal list-bin pf-server)" out/prime-factorization/
+          cp README.md LICENSE out/prime-factorization/
+          mkdir -p out/prime-factorization/web
+          cp web/index.html out/prime-factorization/web/
+          cd out
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "prime-factorization-${TAG}-${{ matrix.target }}.zip" prime-factorization
+          else
+            tar czf "prime-factorization-${TAG}-${{ matrix.target }}.tar.gz" prime-factorization
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.target }}
+          path: |
+            out/*.tar.gz
+            out/*.zip
+          if-no-files-found: error
+
+  release:
+    name: GitHub Release を作成
+    needs: binaries
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          ls -la dist
+          gh release create "$TAG" dist/* \
+            --title "prime-factorization $TAG" \
+            --notes "高速素因数分解エンジン (Haskell / ECM + SIQS) $TAG
+
+          - \`pf\`        : CLI
+          - \`pf-server\` : Web UI 同梱の HTTP サーバ (既定ポート 8080)
+
+          展開して \`./pf-server\` を起動し、http://localhost:8080/ を開いてください。" \
+            --verify-tag || gh release upload "$TAG" dist/* --clobber
+
+  docker:
+    name: コンテナイメージを ghcr.io へ
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Build and push
+        run: |
+          set -eu
+          IMAGE=ghcr.io/$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
+          docker build -t "$IMAGE:$TAG" -t "$IMAGE:latest" .
+          docker push "$IMAGE:$TAG"
+          docker push "$IMAGE:latest"

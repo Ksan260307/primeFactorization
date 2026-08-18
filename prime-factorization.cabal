@@ -1,0 +1,75 @@
+cabal-version:      2.4
+name:               prime-factorization
+version:            0.2.0.0
+synopsis:           高速素因数分解エンジン (ECM + SIQS, Haskell 実装)
+description:
+    試し割り / 完全冪判定 / Fermat / Pollard rho (Brent) / Pollard p-1 /
+    楕円曲線法 ECM (Montgomery 曲線, stage1+stage2, 全コア並列) /
+    自己初期化二次篩 SIQS (large prime 変種, GF(2) ガウス消去) を実装した
+    整数分解エンジン。CLI と HTTP サーバ (Web UI 同梱) を提供する。
+license:            MIT
+license-file:       LICENSE
+author:             Ksan
+maintainer:         68579934+kohiZooAntBear@users.noreply.github.com
+category:           Math
+build-type:         Simple
+extra-source-files: README.md
+                    web/index.html
+
+common base-opts
+    default-language: Haskell2010
+    ghc-options:      -O2 -Wall -Wno-unused-do-bind -Wno-name-shadowing
+
+library
+    import:           base-opts
+    hs-source-dirs:   src
+    exposed-modules:  Factor.Types
+                      Factor.Arith
+                      Factor.Primes
+                      Factor.Classic
+                      Factor.PMinus1
+                      Factor.ECM
+                      Factor.SIQS
+                      Factor.Engine
+                      Factor.Parse
+                      Factor.JSON
+                      Factor.Report
+    build-depends:    base       >=4.15 && <5
+                    , array      >=0.5  && <0.6
+                    , containers >=0.6  && <0.8
+                    , bytestring >=0.11 && <0.13
+
+executable pf
+    import:           base-opts
+    hs-source-dirs:   app
+    main-is:          Main.hs
+    build-depends:    base
+                    , prime-factorization
+                    , bytestring
+    ghc-options:      -threaded -rtsopts "-with-rtsopts=-N"
+
+executable pf-server
+    import:           base-opts
+    hs-source-dirs:   server
+    main-is:          Main.hs
+    other-modules:    Http
+                      Assets
+    build-depends:    base
+                    , prime-factorization
+                    , bytestring
+                    , containers
+                    , network    >=3.1 && <3.3
+                    , file-embed >=0.0.15 && <0.1
+                    , text       >=1.2  && <3
+    ghc-options:      -threaded -rtsopts "-with-rtsopts=-N"
+
+test-suite spec
+    import:           base-opts
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   test
+    main-is:          Spec.hs
+    build-depends:    base
+                    , prime-factorization
+                    , array
+                    , containers
+    ghc-options:      -threaded -rtsopts "-with-rtsopts=-N"

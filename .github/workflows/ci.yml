@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.os }} / GHC ${{ matrix.ghc }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,  ghc: "9.4.8" }
+          - { os: ubuntu-latest,  ghc: "9.6.6" }
+          - { os: ubuntu-latest,  ghc: "9.8.2" }
+          - { os: macos-latest,   ghc: "9.6.6" }
+          - { os: windows-latest, ghc: "9.6.6" }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up GHC ${{ matrix.ghc }}
+        uses: haskell-actions/setup@v2
+        id: setup
+        with:
+          ghc-version: ${{ matrix.ghc }}
+          cabal-version: "3.10.3.0"
+          cabal-update: true
+
+      - name: Configure
+        shell: bash
+        run: |
+          cabal configure --enable-tests --disable-documentation
+          cabal build all --dry-run
+
+      - name: Restore cached dependencies
+        uses: actions/cache/restore@v4
+        id: cache
+        env:
+          key: ${{ runner.os }}-ghc-${{ steps.setup.outputs.ghc-version }}-cabal-${{ steps.setup.outputs.cabal-version }}
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: ${{ env.key }}-plan-${{ hashFiles('dist-newstyle/cache/plan.json') }}
+          restore-keys: ${{ env.key }}-
+
+      - name: Build dependencies
+        run: cabal build all --only-dependencies
+
+      - name: Save cached dependencies
+        uses: actions/cache/save@v4
+        if: ${{ steps.cache.outputs.cache-primary-key != steps.cache.outputs.cache-matched-key }}
+        with:
+          path: ${{ steps.setup.outputs.cabal-store }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Build
+        run: cabal build all
+
+      - name: Test suite
+        run: cabal test all --test-show-details=direct
+
+      - name: CLI smoke test
+        shell: bash
+        run: |
+          set -eu
+          out=$(cabal run -v0 pf -- "2^64+1" --time 60 -q)
+          echo "$out"
+          echo "$out" | grep -q "274177"
+          echo "$out" | grep -q "67280421310721"
+          out2=$(cabal run -v0 pf -- "1000003*1000033*1000037" --time 60 --json)
+          echo "$out2"
+          echo "$out2" | grep -q '"verified":true'
+          echo "$out2" | grep -q '"complete":true'
+          out3=$(cabal run -v0 pf -- "2^89-1" --time 30 --json)
+          echo "$out3" | grep -q '"prime":true'
+
+      - name: Server smoke test
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -eu
+          cabal run -v0 pf-server -- --port 8231 &
+          server_pid=$!
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8231/api/health > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8231/api/health | tee /dev/stderr | grep -q '"ok":true'
+          curl -sf http://127.0.0.1:8231/ | grep -q "<title>"
+          curl -sf -X POST http://127.0.0.1:8231/api/factor \
+            -H 'Content-Type: application/json' \
+            -d '{"input":"12345678901234567","budget":30}' | tee /dev/stderr | grep -q '"verified":true'
+          kill $server_pid

@@ -1,0 +1,4 @@
+packages: .
+
+package prime-factorization
+  optimization: 2
