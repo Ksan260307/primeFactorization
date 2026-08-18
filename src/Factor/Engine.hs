@@ -146,8 +146,13 @@ siqsStage cfg logg deadline m digits
       return Nothing
   | otherwise = do
       now <- getMonotonicTime
+      -- 大きい合成数では SIQS が予算を食い尽くしかねないので、
+      -- 残り時間の一部だけ渡して、割れなければ深い ECM に機会を残す。
+      let remain = deadline - now
+          share | digits <= 85 = remain
+                | otherwise    = remain * 0.6
       if now >= deadline then return Nothing
-        else siqsFactor (cfgWorkers cfg) logg deadline m
+        else siqsFactor (cfgWorkers cfg) logg (now + share) m
 
 -- | ECM をスケジュールに沿って回す。
 ecmLevels :: Config -> Logger -> Deadline -> Gen -> Integer
@@ -233,7 +238,7 @@ summarize target fr =
           , "  未分解の合成数は " ++ show maxDig ++ " 桁です。"
           , "  このエンジンの現実的な到達範囲:"
           , "    ・ECM  … 最小の素因数が ~40〜50 桁程度まで"
-          , "    ・SIQS … 合成数全体が ~100 桁程度まで（最小素因数の大きさに依存しない）"
+          , "    ・SIQS … 合成数全体が ~80 桁程度まで（最小素因数の大きさに依存しない）"
           ] ++ rsaNote ++
           [ "  予算を延ばして再挑戦するには --time 秒数 を付けてください（例: --time 3600）。" ]
     maxDig = if null un then 0 else maximum (map (length . show) un)
